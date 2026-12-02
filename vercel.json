@@ -6,13 +6,5 @@
     "api/*.ts": {
       "maxDuration": 30
     }
-  },
-  "env": {
-    "VITE_SUPABASE_URL": "@supabase-url",
-    "VITE_SUPABASE_ANON_KEY": "@supabase-anon-key",
-    "SUPABASE_SERVICE_ROLE_KEY": "@supabase-service-role-key",
-    "TELEGRAM_BOT_TOKEN": "@telegram-bot-token",
-    "TELEGRAM_CHAT_ID": "@telegram-chat-id",
-    "SUPABASE_WEBHOOK_SECRET": "@supabase-webhook-secret"
   }
 }
