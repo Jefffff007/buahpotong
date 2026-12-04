@@ -23,7 +23,6 @@ interface OrderPayload {
 // Only escape markdown special chars that are NOT part of URLs
 function escapeMarkdown(text: string): string {
   // Escape: _ * [ ] ( ) ~ ` > # + - = | { } . !
-  // But be careful with dots in URLs - we'll handle URLs separately
   return text
     .replace(/[_*[\]()~`>#+\-=|{!}]/g, '\\$&')
     .replace(/\./g, '\\.');  // Escape dots too for markdown
@@ -83,19 +82,6 @@ async function sendTelegramMessage(chatId: string, text: string, replyMarkup?: o
   return res.json();
 }
 
-// Generate signed URL for private bucket (valid for 1 hour)
-async function getSignedUrl(bucket: string, path: string): Promise<string> {
-  const { data, error } = await supabase.storage
-    .from(bucket)
-    .createSignedUrl(path, 3600); // 1 hour expiry
-  
-  if (error) {
-    console.error('Failed to create signed URL:', error);
-    throw error;
-  }
-  return data.signedUrl;
-}
-
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   // Verify this is from Supabase (check for secret header)
   const authHeader = req.headers.authorization;
@@ -134,15 +120,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       ],
     };
 
-    // Generate signed URL for the proof image (private bucket)
-    let buktiUrl: string;
-    try {
-      buktiUrl = await getSignedUrl('bukti-bayar', order.bukti_path);
-      console.log('Generated signed URL for:', order.bukti_path);
-    } catch (urlError) {
-      console.warn('Failed to generate signed URL, using public URL fallback:', urlError);
-      buktiUrl = `${supabaseUrl}/storage/v1/object/public/bukti-bayar/${order.bukti_path}`;
-    }
+    // Public URL for the proof image (bucket is now public)
+    const buktiUrl = `${supabaseUrl}/storage/v1/object/public/bukti-bayar/${order.bukti_path}`;
     
     // Try to send photo first, fallback to message with link
     try {
