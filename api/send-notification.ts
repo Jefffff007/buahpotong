@@ -29,7 +29,6 @@ function escapeMarkdown(text: string): string {
     .replace(/\./g, '\\.');  // Escape dots too for markdown
 }
 
-// Don't escape URLs - they go inside markdown links
 function formatOrderMessage(order: OrderPayload): string {
   const fruits = order.buah.join(', ');
   const date = new Date(order.created_at).toLocaleString('id-ID', {
@@ -40,8 +39,6 @@ function formatOrderMessage(order: OrderPayload): string {
     hour: '2-digit',
     minute: '2-digit',
   });
-  
-  const buktiUrl = `${supabaseUrl}/storage/v1/object/public/bukti-bayar/${order.bukti_path}`;
   
   return `🔔 *PESANAN BARU*\n\n` +
     `📋 *Kode Lacak:* \`${escapeMarkdown(order.kode_lacak)}\`\n` +
@@ -86,6 +83,19 @@ async function sendTelegramMessage(chatId: string, text: string, replyMarkup?: o
   return res.json();
 }
 
+// Generate signed URL for private bucket (valid for 1 hour)
+async function getSignedUrl(bucket: string, path: string): Promise<string> {
+  const { data, error } = await supabase.storage
+    .from(bucket)
+    .createSignedUrl(path, 3600); // 1 hour expiry
+  
+  if (error) {
+    console.error('Failed to create signed URL:', error);
+    throw error;
+  }
+  return data.signedUrl;
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   // Verify this is from Supabase (check for secret header)
   const authHeader = req.headers.authorization;
@@ -124,8 +134,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       ],
     };
 
-    // Photo URL (using public URL)
-    const buktiUrl = `${supabaseUrl}/storage/v1/object/public/bukti-bayar/${order.bukti_path}`;
+    // Generate signed URL for the proof image (private bucket)
+    let buktiUrl: string;
+    try {
+      buktiUrl = await getSignedUrl('bukti-bayar', order.bukti_path);
+      console.log('Generated signed URL for:', order.bukti_path);
+    } catch (urlError) {
+      console.warn('Failed to generate signed URL, using public URL fallback:', urlError);
+      buktiUrl = `${supabaseUrl}/storage/v1/object/public/bukti-bayar/${order.bukti_path}`;
+    }
     
     // Try to send photo first, fallback to message with link
     try {
