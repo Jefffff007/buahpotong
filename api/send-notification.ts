@@ -20,12 +20,10 @@ interface OrderPayload {
   created_at: string;
 }
 
-// Only escape markdown special chars that are NOT part of URLs
 function escapeMarkdown(text: string): string {
-  // Escape: _ * [ ] ( ) ~ ` > # + - = | { } . !
   return text
     .replace(/[_*[\]()~`>#+\-=|{!}]/g, '\\$&')
-    .replace(/\./g, '\\.');  // Escape dots too for markdown
+    .replace(/\./g, '\\.');
 }
 
 function formatOrderMessage(order: OrderPayload): string {
@@ -49,19 +47,22 @@ function formatOrderMessage(order: OrderPayload): string {
     `🕐 *Waktu:* ${escapeMarkdown(date)}`;
 }
 
-async function sendTelegramWithPhoto(chatId: string, photoUrl: string, caption: string, replyMarkup: object) {
-  const payload = {
-    chat_id: chatId,
-    photo: photoUrl,
-    caption,
-    parse_mode: 'MarkdownV2',
-    reply_markup: replyMarkup,
-  };
+async function sendTelegramWithPhotoFile(chatId: string, imageBuffer: Buffer, fileName: string, caption: string, replyMarkup: object) {
+  // Use FormData with Buffer directly (Node.js style)
+  const formData = new FormData();
+  formData.append('chat_id', chatId);
+  formData.append('caption', caption);
+  formData.append('parse_mode', 'MarkdownV2');
+  formData.append('reply_markup', JSON.stringify(replyMarkup));
+  
+  // Convert Buffer to Uint8Array for Blob
+  const uint8Array = new Uint8Array(imageBuffer);
+  const blob = new Blob([uint8Array], { type: 'image/jpeg' });
+  formData.append('photo', blob, fileName);
   
   const res = await fetch(`${TELEGRAM_API}/sendPhoto`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: formData,
   });
   return res.json();
 }
@@ -82,8 +83,21 @@ async function sendTelegramMessage(chatId: string, text: string, replyMarkup?: o
   return res.json();
 }
 
+// Download image from Supabase storage
+async function downloadImage(bucket: string, path: string): Promise<Buffer> {
+  const { data, error } = await supabase.storage
+    .from(bucket)
+    .download(path);
+  
+  if (error || !data) {
+    throw new Error(`Failed to download image: ${error?.message}`);
+  }
+  
+  const arrayBuffer = await data.arrayBuffer();
+  return Buffer.from(arrayBuffer);
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  // Verify this is from Supabase (check for secret header)
   const authHeader = req.headers.authorization;
   const expectedSecret = process.env.SUPABASE_WEBHOOK_SECRET;
   
@@ -120,23 +134,32 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       ],
     };
 
-    // Public URL for the proof image (bucket is now public)
-    const buktiUrl = `${supabaseUrl}/storage/v1/object/public/bukti-bayar/${order.bukti_path}`;
-    
-    // Try to send photo first, fallback to message with link
+    // Try to download and send photo as file
     try {
-      const photoResult = await sendTelegramWithPhoto(CHAT_ID, buktiUrl, message, replyMarkup);
+      console.log('Downloading image from storage:', order.bukti_path);
+      const imageBuffer = await downloadImage('bukti-bayar', order.bukti_path);
+      console.log('Image downloaded, size:', imageBuffer.length);
+      
+      const photoResult = await sendTelegramWithPhotoFile(
+        CHAT_ID, 
+        imageBuffer, 
+        order.bukti_path, 
+        message, 
+        replyMarkup
+      );
+      
       if (photoResult.ok) {
-        console.log('Photo notification sent successfully');
-        return res.status(200).json({ ok: true, method: 'photo' });
+        console.log('Photo notification sent successfully as file');
+        return res.status(200).json({ ok: true, method: 'photo-file' });
       } else {
         console.warn('Photo send failed:', photoResult);
       }
     } catch (photoError) {
-      console.warn('Failed to send photo, falling back to message:', photoError);
+      console.warn('Failed to download/send photo, falling back to message:', photoError);
     }
 
-    // Fallback: send message with link to photo
+    // Fallback: send message with link
+    const buktiUrl = `${supabaseUrl}/storage/v1/object/public/bukti-bayar/${order.bukti_path}`;
     const messageWithLink = message + `\n\n📸 *Bukti Bayar:* [Klik di sini](${buktiUrl})`;
     const msgResult = await sendTelegramMessage(CHAT_ID, messageWithLink, replyMarkup);
     
