@@ -20,10 +20,16 @@ interface OrderPayload {
   created_at: string;
 }
 
+// Only escape markdown special chars that are NOT part of URLs
 function escapeMarkdown(text: string): string {
-  return text.replace(/[_*[\]()~`>#+\-=|{}.!]/g, '\\$&');
+  // Escape: _ * [ ] ( ) ~ ` > # + - = | { } . !
+  // But be careful with dots in URLs - we'll handle URLs separately
+  return text
+    .replace(/[_*[\]()~`>#+\-=|{!}]/g, '\\$&')
+    .replace(/\./g, '\\.');  // Escape dots too for markdown
 }
 
+// Don't escape URLs - they go inside markdown links
 function formatOrderMessage(order: OrderPayload): string {
   const fruits = order.buah.join(', ');
   const date = new Date(order.created_at).toLocaleString('id-ID', {
@@ -44,7 +50,7 @@ function formatOrderMessage(order: OrderPayload): string {
     `📞 *HP:* ${escapeMarkdown(order.hp)}\n` +
     `🍓 *Buah:* ${escapeMarkdown(fruits)}\n` +
     `📦 *Status:* 🆕 Baru\n` +
-    `🕐 *Waktu:* ${date}`;
+    `🕐 *Waktu:* ${escapeMarkdown(date)}`;
 }
 
 async function sendTelegramWithPhoto(chatId: string, photoUrl: string, caption: string, replyMarkup: object) {
@@ -118,9 +124,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       ],
     };
 
-    // Photo URL (signed URL for private bucket - but bucket is public=false, so we need signed URL)
-    // Since bucket is private, we'll send as message with link instead
-    // For now, send message with link to photo
+    // Photo URL (using public URL)
     const buktiUrl = `${supabaseUrl}/storage/v1/object/public/bukti-bayar/${order.bukti_path}`;
     
     // Try to send photo first, fallback to message with link
@@ -129,13 +133,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (photoResult.ok) {
         console.log('Photo notification sent successfully');
         return res.status(200).json({ ok: true, method: 'photo' });
+      } else {
+        console.warn('Photo send failed:', photoResult);
       }
     } catch (photoError) {
       console.warn('Failed to send photo, falling back to message:', photoError);
     }
 
     // Fallback: send message with link to photo
-    const messageWithLink = message + `\n\n📸 *Bukti Bayar:* [Klik di sini](${escapeMarkdown(buktiUrl)})`;
+    const messageWithLink = message + `\n\n📸 *Bukti Bayar:* [Klik di sini](${buktiUrl})`;
     const msgResult = await sendTelegramMessage(CHAT_ID, messageWithLink, replyMarkup);
     
     if (msgResult.ok) {
