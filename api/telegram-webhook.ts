@@ -128,32 +128,37 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       
       // Continue processing in background
       try {
-        console.log(`Processing confirmation for order ${orderId} by ${from.username || from.first_name}`);
+        console.log(`[CALLBACK] Processing confirmation for order ${orderId} by ${from.username || from.first_name}`);
         
         // Update order status to 'selesai' in Supabase
-        const { error } = await supabase
+        console.log(`[CALLBACK] Updating order ${orderId} status to 'selesai'...`);
+        const { error, data } = await supabase
           .from('orders')
           .update({ status: 'selesai' })
-          .eq('id', orderId);
+          .eq('id', orderId)
+          .select();
         
         if (error) {
-          console.error('Supabase update error:', error);
+          console.error(`[CALLBACK] Supabase update error for ${orderId}:`, error);
           // Send follow-up message since we already answered callback
-          await sendTelegramMessage(message.chat.id, `❌ Gagal update status untuk pesanan \`${orderId}\`\nError: ${error.message}`);
+          await sendTelegramMessage(message.chat.id, `❌ Gagal update status untuk pesanan \`${escapeMarkdown(orderId)}\`\nError: ${escapeMarkdown(error.message)}`);
+          await answerCallbackQuery(callbackQueryId, `❌ Gagal: ${error.message}`, true);
           return;
         }
+        
+        console.log(`[CALLBACK] Order ${orderId} updated successfully:`, data);
         
         // Edit the message to show confirmed
         const newText = (message.text || '') + '\n\n✅ *DIKONFIRMASI OLEH ADMIN*';
         await editTelegramMessage(message.chat.id, message.message_id, newText);
         
-        // Send success notification (as new message or alert)
+        // Send success notification (as alert popup)
         await answerCallbackQuery(callbackQueryId, '✅ Pesanan berhasil dikonfirmasi!', true); // show_alert = true shows popup
         
-        console.log(`Order ${orderId} confirmed by ${from.username || from.first_name}`);
+        console.log(`[CALLBACK] Order ${orderId} confirmed by ${from.username || from.first_name}`);
       } catch (err) {
-        console.error('Error confirming order:', err);
-        await sendTelegramMessage(message.chat.id, `❌ Terjadi kesalahan saat konfirmasi pesanan \`${orderId}\``);
+        console.error(`[CALLBACK] Error confirming order ${orderId}:`, err);
+        await sendTelegramMessage(message.chat.id, `❌ Terjadi kesalahan saat konfirmasi pesanan \`${escapeMarkdown(orderId)}\``);
         await answerCallbackQuery(callbackQueryId, '❌ Terjadi kesalahan', true);
       }
       
