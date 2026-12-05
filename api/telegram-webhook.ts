@@ -4,6 +4,7 @@ const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN!;
 const TELEGRAM_API = `https://api.telegram.org/bot${BOT_TOKEN}`;
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL!;
 const SUPABASE_ACCESS_TOKEN = process.env.SUPABASE_ACCESS_TOKEN!;
+const PROJECT_REF = 'hqwkthmebrzeirumsyhj';
 
 interface TelegramUpdate {
   update_id: number;
@@ -66,34 +67,45 @@ async function answerCallbackQuery(callbackQueryId: string, text?: string, showA
   });
 }
 
-// Update order via Supabase Management API (uses SUPABASE_ACCESS_TOKEN which works)
-async function updateOrderStatusViaManagementApi(projectRef: string, orderId: string): Promise<{ success: boolean; error?: string }> {
+// Update order via Supabase Management API
+async function updateOrderStatusViaManagementApi(orderId: string): Promise<{ success: boolean; error?: string }> {
+  // Debug: log env var availability
+  console.log(`[CALLBACK] SUPABASE_ACCESS_TOKEN available: ${!!SUPABASE_ACCESS_TOKEN}`);
+  console.log(`[CALLBACK] SUPABASE_ACCESS_TOKEN length: ${SUPABASE_ACCESS_TOKEN?.length || 0}`);
+  console.log(`[CALLBACK] PROJECT_REF: ${PROJECT_REF}`);
+  console.log(`[CALLBACK] orderId: ${orderId}`);
+  
+  if (!SUPABASE_ACCESS_TOKEN) {
+    return { success: false, error: 'SUPABASE_ACCESS_TOKEN not configured in Vercel environment' };
+  }
+  
   try {
-    const response = await fetch(
-      `https://api.supabase.com/v1/projects/${projectRef}/database/query`,
-      {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${SUPABASE_ACCESS_TOKEN}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          query: `UPDATE public.orders SET status = 'selesai' WHERE id = '${orderId}';`
-        }),
-      }
-    );
+    const apiUrl = `https://api.supabase.com/v1/projects/${PROJECT_REF}/database/query`;
+    console.log(`[CALLBACK] Calling Management API: ${apiUrl}`);
+    
+    const response = await fetch(apiUrl, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${SUPABASE_ACCESS_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        query: `UPDATE public.orders SET status = 'selesai' WHERE id = '${orderId}';`
+      }),
+    });
+    
+    console.log(`[CALLBACK] Management API response status: ${response.status}`);
     
     const result = await response.json();
+    console.log(`[CALLBACK] Management API response:`, result);
     
     if (!response.ok) {
-      console.error('Management API error:', result);
-      return { success: false, error: result.message || 'Unknown error' };
+      return { success: false, error: result.message || `HTTP ${response.status}` };
     }
     
-    console.log(`[CALLBACK] Order ${orderId} updated via Management API:`, result);
     return { success: true };
   } catch (err) {
-    console.error('Management API exception:', err);
+    console.error(`[CALLBACK] Management API exception:`, err);
     return { success: false, error: String(err) };
   }
 }
@@ -125,8 +137,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         
         // Update order status via Management API
         console.log(`[CALLBACK] Updating order ${orderId} status to 'selesai' via Management API...`);
-        const projectRef = 'hqwkthmebrzeirumsyhj'; // Buah + project
-        const { success, error } = await updateOrderStatusViaManagementApi(projectRef, orderId);
+        const { success, error } = await updateOrderStatusViaManagementApi(orderId);
         
         if (!success) {
           console.error(`[CALLBACK] Management API error for ${orderId}:`, error);
