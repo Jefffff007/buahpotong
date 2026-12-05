@@ -69,11 +69,16 @@ async function editTelegramMessage(chatId: number | string, messageId: number, t
   return res.json();
 }
 
-async function answerCallbackQuery(callbackQueryId: string, text?: string) {
+// IMMEDIATE response to callback query - stops the loading spinner
+async function answerCallbackQuery(callbackQueryId: string, text?: string, showAlert = false) {
   await fetch(`${TELEGRAM_API}/answerCallbackQuery`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ callback_query_id: callbackQueryId, text }),
+    body: JSON.stringify({ 
+      callback_query_id: callbackQueryId, 
+      text,
+      show_alert: showAlert  // true = show as popup alert
+    }),
   });
 }
 
@@ -114,7 +119,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (data.startsWith('confirm_order:')) {
       const orderId = data.split(':')[1];
       
+      // IMMEDIATELY answer callback query - stops loading spinner!
+      // Fire and forget - don't await the rest
+      answerCallbackQuery(callbackQueryId, '✅ Memproses konfirmasi...', false);
+      
+      // Respond to Telegram immediately (within 100ms)
+      res.status(200).json({ ok: true });
+      
+      // Continue processing in background
       try {
+        console.log(`Processing confirmation for order ${orderId} by ${from.username || from.first_name}`);
+        
         // Update order status to 'selesai' in Supabase
         const { error } = await supabase
           .from('orders')
@@ -123,26 +138,30 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         
         if (error) {
           console.error('Supabase update error:', error);
-          await answerCallbackQuery(callbackQueryId, '❌ Gagal update status');
-          return res.status(500).json({ error: 'Failed to update order' });
+          // Send follow-up message since we already answered callback
+          await sendTelegramMessage(message.chat.id, `❌ Gagal update status untuk pesanan \`${orderId}\`\nError: ${error.message}`);
+          return;
         }
         
         // Edit the message to show confirmed
-        const newText = message.text ? message.text + '\n\n✅ *DIKONFIRMASI OLEH ADMIN*' : '✅ Pesanan dikonfirmasi';
+        const newText = (message.text || '') + '\n\n✅ *DIKONFIRMASI OLEH ADMIN*';
         await editTelegramMessage(message.chat.id, message.message_id, newText);
-        await answerCallbackQuery(callbackQueryId, '✅ Pesanan dikonfirmasi');
+        
+        // Send success notification (as new message or alert)
+        await answerCallbackQuery(callbackQueryId, '✅ Pesanan berhasil dikonfirmasi!', true); // show_alert = true shows popup
         
         console.log(`Order ${orderId} confirmed by ${from.username || from.first_name}`);
-        return res.status(200).json({ ok: true });
       } catch (err) {
         console.error('Error confirming order:', err);
-        await answerCallbackQuery(callbackQueryId, '❌ Terjadi kesalahan');
-        return res.status(500).json({ error: 'Internal error' });
+        await sendTelegramMessage(message.chat.id, `❌ Terjadi kesalahan saat konfirmasi pesanan \`${orderId}\``);
+        await answerCallbackQuery(callbackQueryId, '❌ Terjadi kesalahan', true);
       }
+      
+      return;
     }
     
     // Unknown callback
-    await answerCallbackQuery(callbackQueryId, '❓ Aksi tidak dikenal');
+    await answerCallbackQuery(callbackQueryId, '❓ Aksi tidak dikenal', true);
     return res.status(200).json({ ok: true });
   }
 
