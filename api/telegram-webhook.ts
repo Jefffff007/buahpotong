@@ -67,21 +67,24 @@ async function answerCallbackQuery(callbackQueryId: string, text?: string, showA
   });
 }
 
-// Update order via Supabase Management API
+// Update order via Supabase Management API with timeout
 async function updateOrderStatusViaManagementApi(orderId: string): Promise<{ success: boolean; error?: string }> {
-  // Debug: log env var availability
   console.log(`[CALLBACK] SUPABASE_ACCESS_TOKEN available: ${!!SUPABASE_ACCESS_TOKEN}`);
   console.log(`[CALLBACK] SUPABASE_ACCESS_TOKEN length: ${SUPABASE_ACCESS_TOKEN?.length || 0}`);
   console.log(`[CALLBACK] PROJECT_REF: ${PROJECT_REF}`);
   console.log(`[CALLBACK] orderId: ${orderId}`);
   
   if (!SUPABASE_ACCESS_TOKEN) {
-    return { success: false, error: 'SUPABASE_ACCESS_TOKEN not configured in Vercel environment' };
+    return { success: false, error: 'SUPABASE_ACCESS_TOKEN not configured' };
   }
   
   try {
     const apiUrl = `https://api.supabase.com/v1/projects/${PROJECT_REF}/database/query`;
     console.log(`[CALLBACK] Calling Management API: ${apiUrl}`);
+    
+    // Add timeout controller
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000); // 10 second timeout
     
     const response = await fetch(apiUrl, {
       method: 'POST',
@@ -92,22 +95,41 @@ async function updateOrderStatusViaManagementApi(orderId: string): Promise<{ suc
       body: JSON.stringify({
         query: `UPDATE public.orders SET status = 'selesai' WHERE id = '${orderId}';`
       }),
+      signal: controller.signal,
     });
+    
+    clearTimeout(timeoutId);
     
     console.log(`[CALLBACK] Management API response status: ${response.status}`);
     
     const result = await response.json();
-    console.log(`[CALLBACK] Management API response:`, result);
+    console.log(`[CALLBACK] Management API response body:`, result);
     
     if (!response.ok) {
-      return { success: false, error: result.message || `HTTP ${response.status}` };
+      return { success: false, error: result.message || `HTTP ${response.status}: ${response.statusText}` };
     }
     
     return { success: true };
   } catch (err) {
     console.error(`[CALLBACK] Management API exception:`, err);
+    if (err instanceof Error) {
+      return { success: false, error: `${err.name}: ${err.message}` };
+    }
     return { success: false, error: String(err) };
   }
+}
+
+// IMMEDIATE response to callback query - stops the loading spinner
+async function answerCallbackQuery(callbackQueryId: string, text?: string, showAlert = false) {
+  await fetch(`${TELEGRAM_API}/answerCallbackQuery`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ 
+      callback_query_id: callbackQueryId, 
+      text,
+      show_alert: showAlert
+    }),
+  });
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
