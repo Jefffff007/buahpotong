@@ -1,11 +1,10 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { createClient } from '@supabase/supabase-js';
 
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN!;
 const TELEGRAM_API = `https://api.telegram.org/bot${BOT_TOKEN}`;
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL!;
-const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
+const SUPABASE_ACCESS_TOKEN = process.env.SUPABASE_ACCESS_TOKEN!;
+const PROJECT_REF = 'hqwkthmebrzeirumsyhj';
 
 interface TelegramUpdate {
   update_id: number;
@@ -68,6 +67,69 @@ async function answerCallbackQuery(callbackQueryId: string, text?: string, showA
   });
 }
 
+// Update order via Supabase Management API
+async function updateOrderStatusViaManagementApi(orderId: string): Promise<{ success: boolean; error?: string }> {
+  console.log(`[CALLBACK] SUPABASE_ACCESS_TOKEN available: ${!!SUPABASE_ACCESS_TOKEN}`);
+  console.log(`[CALLBACK] PROJECT_REF: ${PROJECT_REF}`);
+  console.log(`[CALLBACK] orderId: ${orderId}`);
+  
+  if (!SUPABASE_ACCESS_TOKEN) {
+    return { success: false, error: 'SUPABASE_ACCESS_TOKEN not configured' };
+  }
+  
+  try {
+    const apiUrl = `https://api.supabase.com/v1/projects/${PROJECT_REF}/database/query`;
+    console.log(`[CALLBACK] Calling Management API: ${apiUrl}`);
+    
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
+    
+    const response = await fetch(apiUrl, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${SUPABASE_ACCESS_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        query: `UPDATE public.orders SET status = 'selesai' WHERE id = '${orderId}';`
+      }),
+      signal: controller.signal,
+    });
+    
+    clearTimeout(timeoutId);
+    
+    console.log(`[CALLBACK] Management API response status: ${response.status}`);
+    
+    const result = await response.json();
+    console.log(`[CALLBACK] Management API response:`, result);
+    
+    if (!response.ok) {
+      return { success: false, error: result.message || `HTTP ${response.status}: ${response.statusText}` };
+    }
+    
+    return { success: true };
+  } catch (err) {
+    console.error(`[CALLBACK] Management API exception:`, err);
+    if (err instanceof Error) {
+      return { success: false, error: `${err.name}: ${err.message}` };
+    }
+    return { success: false, error: String(err) };
+  }
+}
+
+// IMMEDIATE response to callback query - stops the loading spinner
+async function answerCallbackQuery(callbackQueryId: string, text?: string, showAlert = false) {
+  await fetch(`${TELEGRAM_API}/answerCallbackQuery`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ 
+      callback_query_id: callbackQueryId, 
+      text,
+      show_alert: showAlert
+    }),
+  });
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
@@ -93,22 +155,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       try {
         console.log(`[CALLBACK] Processing confirmation for order ${orderId} by ${from.username || from.first_name}`);
         
-        // Update order status using Supabase client directly
-        console.log(`[CALLBACK] Updating order ${orderId} status to 'selesai'...`);
-        const { error, data: updatedData } = await supabase
-          .from('orders')
-          .update({ status: 'selesai' })
-          .eq('id', orderId)
-          .select();
+        // Update order status via Management API (works with SUPABASE_ACCESS_TOKEN)
+        console.log(`[CALLBACK] Updating order ${orderId} status to 'selesai' via Management API...`);
+        const { success, error } = await updateOrderStatusViaManagementApi(orderId);
         
-        if (error) {
-          console.error(`[CALLBACK] Supabase update error for ${orderId}:`, error);
-          await sendTelegramMessage(message.chat.id, `❌ Gagal update status untuk pesanan \`${escapeMarkdown(orderId)}\`\nError: ${escapeMarkdown(error.message)}`);
-          await answerCallbackQuery(callbackQueryId, `❌ Gagal: ${error.message}`, true);
+        if (!success) {
+          console.error(`[CALLBACK] Management API error for ${orderId}:`, error);
+          await sendTelegramMessage(message.chat.id, `❌ Gagal update status untuk pesanan \`${escapeMarkdown(orderId)}\`\nError: ${escapeMarkdown(error || 'Unknown error')}`);
+          await answerCallbackQuery(callbackQueryId, `❌ Gagal: ${error}`, true);
           return;
         }
         
-        console.log(`[CALLBACK] Order ${orderId} updated successfully:`, updatedData);
+        console.log(`[CALLBACK] Order ${orderId} updated successfully via Management API`);
         
         // Edit the message to show confirmed
         const newText = (message.text || '') + '\n\n✅ *DIKONFIRMASI OLEH ADMIN*';
