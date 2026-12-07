@@ -117,19 +117,6 @@ async function updateOrderStatusViaManagementApi(orderId: string): Promise<{ suc
   }
 }
 
-// IMMEDIATE response to callback query - stops the loading spinner
-async function answerCallbackQuery(callbackQueryId: string, text?: string, showAlert = false) {
-  await fetch(`${TELEGRAM_API}/answerCallbackQuery`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ 
-      callback_query_id: callbackQueryId, 
-      text,
-      show_alert: showAlert
-    }),
-  });
-}
-
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
@@ -146,7 +133,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const orderId = data.split(':')[1];
       
       // IMMEDIATELY answer callback query - stops loading spinner!
-      answerCallbackQuery(callbackQueryId, '✅ Memproses konfirmasi...', false);
+      await answerCallbackQuery(callbackQueryId, '✅ Memproses konfirmasi...', false);
       
       // Respond to Telegram immediately (within 100ms)
       res.status(200).json({ ok: true });
